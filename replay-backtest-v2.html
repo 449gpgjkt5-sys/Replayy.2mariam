@@ -1,0 +1,135 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Replay"><meta name="theme-color" content="#0e1117">
+<title>Replay Backtest</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:#0e1117;color:#e6e9ef;font:14px -apple-system,system-ui,sans-serif;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+.bar{display:flex;gap:5px;padding:5px;align-items:center;background:#161b22;overflow-x:auto;white-space:nowrap;flex:none}
+select,input,button,label.f{background:#21262d;color:#e6e9ef;border:1px solid #30363d;border-radius:8px;padding:7px;font-size:14px;flex:none}
+input[type=number]{width:64px}input[type=color]{width:38px;height:34px;padding:2px}
+button{min-width:40px}.g{background:#1a7f37}.r{background:#c62828}.b{background:#1f6feb}.on{background:#1f6feb;border-color:#58a6ff}
+#c{flex:1;width:100%;touch-action:none;min-height:0}
+#info{display:flex;justify-content:space-between;padding:4px 8px;font-size:12px;background:#161b22;flex:none}
+#log{height:64px;overflow:auto;font-size:12px;padding:4px 8px;color:#9aa4b2;flex:none}
+.pos{color:#3fb950}.neg{color:#f85149}
+</style></head><body>
+<div class="bar">
+<select id="sym"><option value="XAUUSDT">XAUUSD (Or)</option><option value="XAGUSDT">XAGUSD (Argent)</option><option value="BTCUSDT">BTCUSDT</option><option value="ETHUSDT">ETHUSDT</option></select>
+<select id="tf"><option value="1m">1m</option><option value="5m">5m</option><option value="15m" selected>15m</option><option value="1h">1h</option><option value="4h">4h</option><option value="1d">1j</option></select>
+<input type="date" id="dt">
+<button class="b" id="load">Charger</button>
+<label class="f">CSV<input type="file" id="csv" accept=".csv,.txt" hidden></label>
+<button id="demo">Démo</button>
+</div>
+<div class="bar">
+<button id="back">⏮</button><button id="play">▶</button><button id="step">⏭</button>
+<select id="spd"><option value="1000">1x</option><option value="400">2x</option><option value="150" selected>5x</option><option value="50">20x</option></select>
+<button id="zo">−</button><button id="zi">+</button><button id="live">⇥</button>
+</div>
+<div class="bar">
+<button class="g" id="buy">BUY</button><button class="r" id="sell">SELL</button><button id="close">Clôturer</button>
+Taille<input type="number" id="size" value="1" step="0.1" min="0.01">
+SL<input type="number" id="sl" value="5" step="0.5" min="0">
+TP<input type="number" id="tp" value="10" step="0.5" min="0">
+</div>
+<div class="bar">
+<button id="t0" class="on">✋</button><button id="t1">― Horiz.</button><button id="t2">╱ Tendance</button><button id="t3">▭ Zone</button><button id="t4">⌫ Gomme</button>
+<input type="color" id="col" value="#f0b429"><button id="clr">Tout effacer</button>
+</div>
+<div id="info"><span id="px">—</span><span id="bal"></span><span id="pnl"></span></div>
+<canvas id="c"></canvas><div id="log"></div>
+<script>
+const $=id=>document.getElementById(id);
+let all=[],idx=0,timer=null,view=90,off=0,balance=10000,pos=null,trades=[],draws=[],tool=0,pend=null,src=null;
+const cv=$('c'),ctx=cv.getContext('2d'),PW=56;
+const MS={'1m':6e4,'5m':3e5,'15m':9e5,'1h':36e5,'4h':144e5,'1d':864e5};
+function resize(){const r=devicePixelRatio||1;cv.width=cv.clientWidth*r;cv.height=cv.clientHeight*r;ctx.setTransform(r,0,0,r,0,0);draw()}
+addEventListener('resize',resize);
+let G={};
+function calc(){const end=Math.max(1,idx+1-off),start=Math.max(0,end-view);const d=all.slice(start,end);
+ let hi=Math.max(...d.map(x=>x.h)),lo=Math.min(...d.map(x=>x.l));
+ if(pos){[pos.p,pos.sl,pos.tp].forEach(v=>{if(v){hi=Math.max(hi,v);lo=Math.min(lo,v)}})}
+ const pad=(hi-lo)*.08||1;hi+=pad;lo-=pad;const W=cv.clientWidth,H=cv.clientHeight,w=(W-PW)/view;
+ G={start,end,hi,lo,w,W,H,X:i=>(i-start)*w+w/2,Y:p=>H-16-(p-lo)/(hi-lo)*(H-26),I:x=>(x-w/2)/w+start,P:y=>lo+(H-16-y)/(H-26)*(hi-lo)}}
+function draw(){
+ const W=cv.clientWidth,H=cv.clientHeight;ctx.clearRect(0,0,W,H);if(!all.length)return;calc();
+ const {start,end,hi,lo,w,X,Y}=G;const dec=hi>500?2:hi>10?3:5;
+ ctx.font='11px sans-serif';
+ for(let i=0;i<=5;i++){const p=lo+(hi-lo)*i/5,yy=Y(p);ctx.strokeStyle='#21262d';ctx.beginPath();ctx.moveTo(0,yy);ctx.lineTo(W-PW,yy);ctx.stroke();ctx.fillStyle='#8b949e';ctx.fillText(p.toFixed(dec),W-PW+4,yy+4)}
+ ctx.save();ctx.beginPath();ctx.rect(0,0,W-PW,H);ctx.clip();
+ for(let i=start;i<end;i++){const k=all[i],x=X(i),up=k.c>=k.o;ctx.strokeStyle=ctx.fillStyle=up?'#26a69a':'#ef5350';
+  ctx.beginPath();ctx.moveTo(x,Y(k.h));ctx.lineTo(x,Y(k.l));ctx.stroke();
+  ctx.fillRect(x-w*.35,Y(Math.max(k.o,k.c)),w*.7,Math.max(1,Math.abs(Y(k.o)-Y(k.c))))}
+ for(const d of draws){ctx.strokeStyle=ctx.fillStyle=d.col;ctx.lineWidth=1.5;
+  if(d.t=='h'){ctx.beginPath();ctx.moveTo(0,Y(d.p1));ctx.lineTo(W-PW,Y(d.p1));ctx.stroke()}
+  else if(d.t=='l'){const x1=X(d.i1),y1=Y(d.p1),x2=X(d.i2),y2=Y(d.p2),m=(x2-x1)||1e-6,sl=(y2-y1)/m;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(W,y1+sl*(W-x1));ctx.stroke()}
+  else{ctx.globalAlpha=.18;ctx.fillRect(X(d.i1),Y(d.p1),X(d.i2)-X(d.i1),Y(d.p2)-Y(d.p1));ctx.globalAlpha=1;ctx.strokeRect(X(d.i1),Y(d.p1),X(d.i2)-X(d.i1),Y(d.p2)-Y(d.p1))}
+  ctx.lineWidth=1}
+ if(pend){ctx.fillStyle=$('col').value;ctx.beginPath();ctx.arc(X(pend.i),Y(pend.p),5,0,7);ctx.fill()}
+ const hl=(p,c,lab)=>{if(!p)return;ctx.strokeStyle=c;ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(0,Y(p));ctx.lineTo(W-PW,Y(p));ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=c;ctx.fillText(lab,4,Y(p)-3)};
+ if(pos){hl(pos.p,'#58a6ff',(pos.side>0?'BUY ':'SELL ')+pos.p.toFixed(dec));hl(pos.sl,'#f85149','SL');hl(pos.tp,'#3fb950','TP')}
+ ctx.restore();
+ const last=all[idx],fl=pos?(last.c-pos.p)*pos.side*pos.size:0;
+ $('px').textContent=new Date(last.t).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'})+'  C:'+last.c;
+ $('pnl').innerHTML='PnL: <span class="'+(fl>=0?'pos':'neg')+'">'+fl.toFixed(2)+'</span>';
+ $('bal').textContent='Solde: '+balance.toFixed(2);
+ ctx.fillStyle='#161b22';ctx.fillRect(W-PW,Y(last.c)-9,PW,18);ctx.fillStyle='#e6e9ef';ctx.fillText(last.c.toFixed(dec),W-PW+4,Y(last.c)+4);
+}
+function log(s){$('log').innerHTML=s+'<br>'+$('log').innerHTML}
+function exitAt(price,why){const pl=(price-pos.p)*pos.side*pos.size;balance+=pl;trades.push(pl);
+ const wins=trades.filter(x=>x>0).length;
+ log(why+' '+(pos.side>0?'BUY':'SELL')+' '+pos.p.toFixed(2)+' → '+price.toFixed(2)+' = <span class="'+(pl>=0?'pos':'neg')+'">'+pl.toFixed(2)+'</span> | '+trades.length+' trades, '+Math.round(100*wins/trades.length)+'% gagnants, total '+trades.reduce((a,b)=>a+b,0).toFixed(2));pos=null}
+function openPos(side){if(!all.length)return;if(pos)exitAt(all[idx].c,'Clôture');
+ const p=all[idx].c,sl=+$('sl').value,tp=+$('tp').value;
+ pos={side,p,size:+$('size').value||1,sl:sl>0?p-side*sl:0,tp:tp>0?p+side*tp:0};draw()}
+$('buy').onclick=()=>openPos(1);$('sell').onclick=()=>openPos(-1);
+$('close').onclick=()=>{if(pos){exitAt(all[idx].c,'Manuel');draw()}};
+function checkExit(k){if(!pos)return;const s=pos.side;
+ const slHit=pos.sl&&(s>0?k.l<=pos.sl:k.h>=pos.sl),tpHit=pos.tp&&(s>0?k.h>=pos.tp:k.l<=pos.tp);
+ if(slHit)exitAt(pos.sl,'SL');else if(tpHit)exitAt(pos.tp,'TP')}
+async function more(){if(!src||src.busy)return false;src.busy=true;
+ try{const last=all[all.length-1].t,r=await fetch(src.url+'&startTime='+(last+1));const j=await r.json();
+ if(Array.isArray(j)&&j.length){all=all.concat(j.map(conv));src.busy=false;return true}}catch(e){}src.busy=false;return false}
+function step(){if(idx<all.length-1){idx++;off=0;checkExit(all[idx]);draw();if(idx>all.length-5)more()}else{stop();more()}}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='▶'}
+$('play').onclick=()=>{if(timer)return stop();$('play').textContent='⏸';timer=setInterval(step,+$('spd').value)};
+$('spd').onchange=()=>{if(timer){stop();$('play').click()}};
+$('step').onclick=step;$('back').onclick=()=>{off=Math.min(off+10,idx);draw()};$('live').onclick=()=>{off=0;draw()};
+$('zi').onclick=()=>{view=Math.max(20,view-15);draw()};$('zo').onclick=()=>{view=Math.min(400,view+15);draw()};
+function setData(a,startAt,s){all=a;idx=Math.min(startAt,a.length-1);pos=null;balance=10000;trades=[];draws=[];off=0;src=s||null;stop();resize()}
+const conv=k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4]});
+$('demo').onclick=()=>{let p=2600,a=[],t=Date.now()-1500*9e5;for(let i=0;i<2000;i++){const o=p,c=o+(Math.random()-.5)*8,h=Math.max(o,c)+Math.random()*2,l=Math.min(o,c)-Math.random()*2;a.push({t:t+i*9e5,o,h,l,c});p=c}setData(a,200)};
+$('load').onclick=async()=>{const tf=$('tf').value,d=$('dt').value,ctxN=120;
+ let q=`symbol=${$('sym').value}&interval=${tf}&limit=1500`;
+ if(d)q+='&startTime='+(new Date(d).getTime()-ctxN*MS[tf]);
+ const url='https://fapi.binance.com/fapi/v1/klines?'+q.replace(/&startTime=\d+/,'');
+ try{const r=await fetch('https://fapi.binance.com/fapi/v1/klines?'+q);const j=await r.json();
+ if(!Array.isArray(j)||!j.length)throw new Error(j.msg||'Aucune donnée pour cette date (l\'or Binance démarre début 2026)');
+ setData(j.map(conv),d?ctxN:300,{url})}catch(e){alert('Erreur: '+e.message)}};
+function parseDate(s){s=s.trim();let m=s.match(/^(\d{4})[.\-\/]?(\d{2})[.\-\/]?(\d{2})[ T]?(\d{2})?:?(\d{2})?:?(\d{2})?/);
+ if(m)return Date.UTC(+m[1],+m[2]-1,+m[3],+(m[4]||0),+(m[5]||0),+(m[6]||0));const n=+s;return n>1e11?n:n*1000}
+$('csv').onchange=async ev=>{const tx=await ev.target.files[0].text();
+ const rows=tx.trim().split(/\r?\n/).map(l=>l.split(/[,;\t]/)).filter(r=>r.length>=5&&!isNaN(+r[r.length>=6&&isNaN(parseDate(r[0]))?2:1]));
+ const a=rows.map(r=>{let o=r;if(r.length>=6&&/^\d{2}:\d{2}/.test(r[1]))o=[r[0]+' '+r[1],...r.slice(2)];return{t:parseDate(o[0]),o:+o[1],h:+o[2],l:+o[3],c:+o[4]}}).filter(x=>x.c&&x.t);
+ if(!a.length)return alert('CSV non reconnu (date, open, high, low, close)');setData(a,Math.min(150,a.length-1))};
+function setTool(n){tool=n;pend=null;for(let i=0;i<5;i++)$('t'+i).classList.toggle('on',i==n);draw()}
+for(let i=0;i<5;i++)$('t'+i).onclick=()=>setTool(i);
+$('clr').onclick=()=>{draws=[];draw()};
+function dist(d,x,y){const {X,Y}=G;if(d.t=='h')return Math.abs(Y(d.p1)-y);
+ if(d.t=='l'){const x1=X(d.i1),y1=Y(d.p1),x2=X(d.i2),y2=Y(d.p2);return Math.abs(y-(y1+(y2-y1)/((x2-x1)||1e-6)*(x-x1)))}
+ const xs=[X(d.i1),X(d.i2)].sort((a,b)=>a-b),ys=[Y(d.p1),Y(d.p2)].sort((a,b)=>a-b);return x>=xs[0]&&x<=xs[1]&&y>=ys[0]&&y<=ys[1]?0:999}
+let down=null,moved=false;
+cv.addEventListener('pointerdown',e=>{down={x:e.clientX,off0:off};moved=false;cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-down.x;if(Math.abs(dx)>8)moved=true;
+ if(tool==0&&moved){off=Math.max(0,Math.min(idx,down.off0+Math.round(dx/G.w)));draw()}});
+cv.addEventListener('pointerup',e=>{const was=down;down=null;if(!was||moved||!all.length)return;
+ const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;calc();const i=G.I(x),p=G.P(y),col=$('col').value;
+ if(tool==4){let b=null,bd=25;draws.forEach(d=>{const v=dist(d,x,y);if(v<bd){bd=v;b=d}});if(b)draws=draws.filter(d=>d!=b)}
+ else if(tool==1)draws.push({t:'h',p1:p,col});
+ else if(tool==2||tool==3){if(!pend)pend={i,p};else{draws.push({t:tool==2?'l':'r',i1:pend.i,p1:pend.p,i2:i,p2:p,col});pend=null}}
+ draw()});
+resize();$('demo').click();
+</script></body></html>
